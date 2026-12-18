@@ -1,0 +1,465 @@
+package com.example.poewidget
+
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsetsController
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
+
+/**
+ * Main activity displaying current status, schedule details, and background setup hints.
+ */
+class MainActivity : Activity() {
+    private lateinit var content: LinearLayout
+    private var night = false
+    private val ui = Handler(Looper.getMainLooper())
+
+    private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+    private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+    private val renderLater = Runnable { render() }
+    private val minuteTick = object : Runnable {
+        override fun run() {
+            render()
+            ui.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L + 300L)
+        }
+    }
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> scheduleRender(150L) }
+
+    private fun scheduleRender(delayMs: Long) {
+        ui.removeCallbacks(renderLater)
+        ui.postDelayed(renderLater, delayMs)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Scheduler.ensurePeriodic(this)
+        Ticker.scheduleNext(this)
+        Scheduler.refreshNow(this)
+
+        night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        window.statusBarColor = Ui.bg(night)
+        window.navigationBarColor = Ui.bg(night)
+        if (!night) {
+            window.decorView.post {
+                val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                window.insetsController?.setSystemBarsAppearance(light, light)
+            }
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(40))
+        }
+        setContentView(
+            ScrollView(this).apply {
+                fitsSystemWindows = true
+                isFillViewport = true
+                setBackgroundColor(Ui.bg(night))
+                addView(content)
+            },
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        getSharedPreferences("poe_cache", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefsListener)
+        getSharedPreferences("poe_state", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefsListener)
+        Ticker.scheduleNext(this)
+        Ticker.refreshIfStale(this)
+        ui.removeCallbacks(minuteTick)
+        ui.post(minuteTick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        getSharedPreferences("poe_cache", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefsListener)
+        getSharedPreferences("poe_state", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefsListener)
+        ui.removeCallbacks(minuteTick)
+        ui.removeCallbacks(renderLater)
+    }
+
+    // ── допоміжні ──
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(color)
+    }
+
+    private fun face(name: String) = Typeface.create(name, Typeface.NORMAL)
+
+    private fun tv(text: String, sp: Float, color: Int, font: String = "sans-serif") = TextView(this).apply {
+        this.text = text
+        textSize = sp
+        setTextColor(color)
+        typeface = face(font)
+    }
+
+    private fun lp(w: Int, h: Int, topDp: Int = 0) =
+        LinearLayout.LayoutParams(w, h).apply { topMargin = dp(topDp) }
+
+    private fun pill(label: String, bg: Int, fg: Int, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        gravity = Gravity.CENTER
+        typeface = face("sans-serif-medium")
+        setTextColor(fg)
+        minHeight = dp(48)
+        setPadding(dp(20), 0, dp(20), 0)
+        background = rounded(bg, 24)
+        setOnClickListener { onClick() }
+    }
+
+    private fun textButton(label: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 14f
+        gravity = Gravity.CENTER
+        typeface = face("sans-serif-medium")
+        setTextColor(color)
+        minHeight = dp(48)
+        setPadding(dp(12), 0, dp(4), 0)
+        setOnClickListener { onClick() }
+    }
+
+    // ── стан фонової роботи ──
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestNextMissingPermission() {
+        if (!isIgnoringBatteryOptimizations()) requestIgnoreBatteryOptimizations() else openSamsungBattery()
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                },
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    /** Opens Samsung battery management settings if available, falling back to app details. */
+    private fun openSamsungBattery() {
+        val targets = listOf(
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"),
+        )
+        for (t in targets) {
+            try {
+                startActivity(Intent().setComponent(t))
+                return
+            } catch (_: Exception) {
+            }
+        }
+        openAppDetailsSettings()
+    }
+
+    private fun openAppDetailsSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                },
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun pinWidget() {
+        val mgr = AppWidgetManager.getInstance(this)
+        if (mgr.isRequestPinAppWidgetSupported) {
+            mgr.requestPinAppWidget(ComponentName(this, OutageWidgetReceiver::class.java), null, null)
+        }
+    }
+
+    // ── малювання ──
+    private fun render() {
+        content.removeAllViews()
+        val m = Presenter.build(Cache.load(this), refresh = RefreshState.read(this))
+        val text = Ui.text(night)
+        val sub = Ui.sub(night)
+        val tc = Palette.of(m.tone)
+        val fg = tc.fg(night).toArgb()
+        val tsub = tc.sub(night).toArgb()
+        val accent = tc.accent(night).toArgb()
+        val chip = tc.chip(night).toArgb()
+
+        // Заголовок
+        content.addView(tv("Світло Полтава", 24f, text, "sans-serif-medium"), lp(MATCH, WRAP))
+        content.addView(tv("Черга $QUEUE · Полтаваобленерго", 13f, sub), lp(MATCH, WRAP, 2))
+
+        // ── Головна картка: статус → відлік → шкала доби ──
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(8))
+            background = rounded(tc.bg(night).toArgb(), 28)
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(
+            ImageView(this).apply {
+                setImageResource(Presenter.iconRes(m.tone))
+                setColorFilter(accent)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(chip)
+                }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            lp(dp(44), dp(44)),
+        )
+        head.addView(
+            tv(m.headline, 20f, fg, "sans-serif-medium"),
+            LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(12) },
+        )
+        card.addView(head, lp(MATCH, WRAP))
+
+        card.addView(tv(m.heroText, 52f, fg, "sans-serif-light"), lp(MATCH, WRAP, 18))
+        card.addView(tv(m.captionLine, 15f, tsub), lp(MATCH, WRAP, 2))
+
+        m.timeline?.let { slots ->
+            card.addView(DayBar(this, slots, m.nowMinutes, night, tsub, fg), lp(MATCH, WRAP, 20))
+        }
+
+        val foot = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        foot.addView(
+            tv(m.status.ifEmpty { "Дані ще не завантажено" }, 12f, tsub),
+            LinearLayout.LayoutParams(0, WRAP, 1f),
+        )
+        foot.addView(
+            textButton(if (m.refreshing) "Оновлюю…" else if (m.failed) "Повторити" else "Оновити", accent) {
+                if (!m.refreshing) {
+                    RefreshState.begin(this)
+                    Scheduler.refreshNow(this)
+                    render()
+                }
+            },
+            lp(WRAP, WRAP),
+        )
+        card.addView(foot, lp(MATCH, WRAP, 4))
+        content.addView(card, lp(MATCH, WRAP, 20))
+
+        // ── Графік: лише відключення ──
+        m.intervals?.let { list ->
+            val outages = list.filter { it.state != SlotState.ON }
+            val offMinutes = list.filter { it.state == SlotState.OFF }.sumOf { (it.end - it.start) * 30 }
+            val title = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            title.addView(tv("Сьогодні", 18f, text, "sans-serif-medium"), LinearLayout.LayoutParams(0, WRAP, 1f))
+            if (offMinutes > 0) {
+                title.addView(tv("без світла ${OutageLogic.dur(offMinutes)}", 13f, sub), lp(WRAP, WRAP))
+            }
+            content.addView(title, lp(MATCH, WRAP, 28))
+
+            val listCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                background = rounded(Ui.card(night), 24)
+            }
+            if (outages.isEmpty()) {
+                listCard.addView(
+                    tv("Відключень за графіком немає", 15f, sub).apply { setPadding(dp(12), dp(14), dp(12), dp(14)) },
+                    lp(MATCH, WRAP),
+                )
+            } else {
+                outages.forEach { iv -> listCard.addView(outageRow(iv, m, tc), lp(MATCH, WRAP, 2)) }
+            }
+            content.addView(listCard, lp(MATCH, WRAP, 10))
+        }
+
+        // ── Фонова робота (Samsung One UI 3.1: «присипання» застосунків) ──
+        val batteryOk = isIgnoringBatteryOptimizations()
+        val uiPrefs = getSharedPreferences("poe_ui", MODE_PRIVATE)
+        val sleepDone = uiPrefs.getBoolean("sleep_hint_done", false)
+        if (batteryOk && sleepDone) {
+            content.addView(
+                tv("✓ Фонова робота налаштована — відлік не зупиниться", 13f, Ui.ok(night)),
+                lp(MATCH, WRAP, 24),
+            )
+        } else {
+            val warn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(16), dp(18), dp(10))
+                background = rounded(Ui.warnBg(night), 24)
+            }
+            val wt = Ui.warnText(night)
+            warn.addView(tv("Щоб віджет не відставав на Samsung", 17f, wt, "sans-serif-medium"), lp(MATCH, WRAP))
+            warn.addView(
+                tv("One UI присипляє фонові застосунки, і відлік може зупинитися. Потрібно один раз налаштувати.", 14f, wt),
+                lp(MATCH, WRAP, 6),
+            )
+            if (!batteryOk) {
+                warn.addView(tv("1. Дозвольте роботу без обмежень батареї.", 14f, wt), lp(MATCH, WRAP, 10))
+                warn.addView(pill("Дозволити", wt, Ui.warnBg(night)) { requestIgnoreBatteryOptimizations() }, lp(MATCH, WRAP, 10))
+            }
+            warn.addView(
+                tv(
+                    (if (batteryOk) "" else "2. ") +
+                        "Додайте «Світло Полтава» у «Ніколи не присипати»: Догляд за пристроєм → Акумулятор → " +
+                        "Обмеження у фоновому режимі.",
+                    14f, wt,
+                ),
+                lp(MATCH, WRAP, 12),
+            )
+            warn.addView(pill("Відкрити налаштування Samsung", wt, Ui.warnBg(night)) { openSamsungBattery() }, lp(MATCH, WRAP, 10))
+            warn.addView(
+                textButton("Усе зроблено", wt) {
+                    uiPrefs.edit().putBoolean("sleep_hint_done", true).apply()
+                    render()
+                },
+                lp(MATCH, WRAP, 2),
+            )
+            content.addView(warn, lp(MATCH, WRAP, 24))
+        }
+
+        // ── Віджет ──
+        content.addView(tv("Віджет на екрані", 18f, text, "sans-serif-medium"), lp(MATCH, WRAP, 28))
+        content.addView(
+            tv("Він сам рахує час до відключення чи увімкнення — навіть без інтернету.", 14f, sub),
+            lp(MATCH, WRAP, 6),
+        )
+        val pinSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            AppWidgetManager.getInstance(this).isRequestPinAppWidgetSupported
+        if (pinSupported) {
+            content.addView(pill("Додати віджет", Ui.action(night), Ui.onAction(night)) { pinWidget() }, lp(MATCH, WRAP, 14))
+        } else {
+            content.addView(
+                tv("Утримуйте порожнє місце на головному екрані → «Віджети» → «Світло Полтава».", 14f, sub),
+                lp(MATCH, WRAP, 8),
+            )
+        }
+        content.addView(
+            tv("Підказка: натисніть значок статусу або кнопку ⟳ на віджеті, щоб оновити дані негайно.", 12f, sub),
+            lp(MATCH, WRAP, 10),
+        )
+    }
+
+    private fun outageRow(iv: Interval, m: WidgetModel, tc: ToneColors): View {
+        val isNow = m.nowSlot >= iv.start && m.nowSlot < iv.end
+        val isPast = iv.end <= m.nowSlot
+        val (dayC, nightC) = Palette.bar(iv.state)
+        val barColor = (if (night) nightC else dayC).toArgb()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(14), dp(10))
+            if (isNow) background = rounded(tc.chip(night).toArgb(), 18)
+            if (isPast) alpha = 0.5f
+        }
+        row.addView(View(this).apply { background = rounded(barColor, 2) }, LinearLayout.LayoutParams(dp(4), dp(36)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(
+            tv("${OutageLogic.clock(iv.start)} – ${OutageLogic.endClock(iv.end)}", 17f, Ui.text(night), "sans-serif-medium"),
+            lp(WRAP, WRAP),
+        )
+        col.addView(
+            tv(Presenter.slotLabel(iv.state) + if (isNow) " · зараз" else "", 12f, Ui.sub(night)),
+            lp(WRAP, WRAP),
+        )
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(12) })
+        row.addView(tv(OutageLogic.dur((iv.end - iv.start) * 30), 14f, Ui.sub(night)), lp(WRAP, WRAP))
+        return row
+    }
+}
+
+/** 24-hour timeline bar with 48 half-hour slots and current minute marker. */
+private class DayBar(
+    context: Context,
+    private val slots: List<SlotState>,
+    private val nowMinutes: Int,
+    private val night: Boolean,
+    private val labelColor: Int,
+    private val markColor: Int,
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private val d = context.resources.displayMetrics.density
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (42 * d).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val gap = 1.2f * d
+        val barTop = 6f * d
+        val barH = 12f * d
+        val cell = (w - gap * (slots.size - 1)) / slots.size
+        val nowSlot = (nowMinutes / 30).coerceIn(0, slots.size - 1)
+        for (i in slots.indices) {
+            val (dayC, nightC) = Palette.bar(slots[i])
+            paint.color = (if (night) nightC else dayC).toArgb()
+            paint.alpha = if (i < nowSlot) 90 else 255
+            val x = i * (cell + gap)
+            rect.set(x, barTop, x + cell, barTop + barH)
+            canvas.drawRoundRect(rect, 1.5f * d, 1.5f * d, paint)
+        }
+        val mx = w * (nowMinutes / 1440f)
+        paint.color = markColor
+        paint.alpha = 255
+        rect.set(mx - 1.5f * d, 0f, mx + 1.5f * d, barTop + barH + 4f * d)
+        canvas.drawRoundRect(rect, 1.5f * d, 1.5f * d, paint)
+
+        paint.color = labelColor
+        paint.alpha = 255
+        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics)
+        val y = barTop + barH + 6f * d + paint.textSize
+        listOf("00", "06", "12", "18", "24").forEachIndexed { i, label ->
+            val tw = paint.measureText(label)
+            val x = when (i) {
+                0 -> 0f
+                4 -> w - tw
+                else -> w * i / 4f - tw / 2f
+            }
+            canvas.drawText(label, x, y, paint)
+        }
+    }
+}
