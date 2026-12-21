@@ -30,6 +30,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 
@@ -61,9 +62,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        selectedTab = savedInstanceState?.getInt("selected_tab", 0) ?: 0
+        selectedTab = savedInstanceState?.getInt("selected_tab", 0)
+            ?: intent?.getIntExtra(OutageAlerts.EXTRA_OPEN_TAB, 0)?.coerceIn(0, 1)
+            ?: 0
         Scheduler.ensurePeriodic(this)
         Ticker.scheduleNextIfHasWidgets(this)
+        OutageAlerts.reschedule(this)
         if (savedInstanceState == null) {
             RefreshState.begin(this)
             RefreshState.markAttempt(this)
@@ -95,6 +99,15 @@ class MainActivity : Activity() {
                 addView(content)
             },
         )
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra(OutageAlerts.EXTRA_OPEN_TAB)) {
+            selectedTab = intent.getIntExtra(OutageAlerts.EXTRA_OPEN_TAB, 0).coerceIn(0, 1)
+            render()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -316,6 +329,9 @@ class MainActivity : Activity() {
             renderTomorrow(m, text, sub)
         }
 
+        // ── Сповіщення ──
+        renderNotificationsCard(text, sub)
+
         // ── Фонова робота (Samsung One UI 3.1: «присипання» застосунків) ──
         val batteryOk = isIgnoringBatteryOptimizations()
         val uiPrefs = getSharedPreferences("poe_ui", MODE_PRIVATE)
@@ -380,6 +396,179 @@ class MainActivity : Activity() {
             tv("Підказка: натисніть кнопку ⟳ на віджеті, щоб оновити дані негайно. Натискання на сам віджет відкриває застосунок.", 12f, sub),
             lp(MATCH, WRAP, 10),
         )
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                },
+            )
+        } catch (_: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun alertSwitchRow(
+        label: String,
+        checked: Boolean,
+        textColor: Int,
+        onToggle: (Boolean) -> Unit,
+    ): View {
+        val action = Ui.action(night)
+        val offTrack = if (night) 0xFF3A3F47.toInt() else 0xFFC6CBD4.toInt()
+        val offThumb = if (night) 0xFFAEB5C2.toInt() else 0xFFFFFFFF.toInt()
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        return Switch(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(textColor)
+            typeface = face("sans-serif")
+            isChecked = checked
+            minHeight = dp(48)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            thumbTintList = ColorStateList(states, intArrayOf(action, offThumb))
+            trackTintList = ColorStateList(states, intArrayOf((action and 0x00FFFFFF) or 0x66000000, offTrack))
+            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+        }
+    }
+
+    private fun renderNotificationsCard(text: Int, sub: Int) {
+        val prefs = OutageAlerts.loadPrefs(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(14))
+            background = rounded(Ui.card(night), 24)
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(tv("Сповіщення", 18f, text, "sans-serif-medium"), LinearLayout.LayoutParams(0, WRAP, 1f))
+        topRow.addView(
+            textButton("Налаштування", Ui.action(night)) {
+                openNotificationSettings()
+            },
+            lp(WRAP, WRAP),
+        )
+        head.addView(topRow, lp(MATCH, WRAP))
+
+        val testRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val testLabels = listOf("1. Вимкн", "2. Увімк", "3. Завтра", "4. Зміна")
+        testLabels.forEachIndexed { idx, label ->
+            val type = idx + 1
+            val btn = pill(
+                label = label,
+                bg = Ui.bg(night),
+                fg = Ui.action(night),
+                a11yLabel = "Тест сповіщення $label",
+            ) {
+                if (OutageAlerts.areNotificationsEnabled(this)) {
+                    OutageAlerts.sendTest(this, type)
+                } else {
+                    openNotificationSettings()
+                }
+            }.apply {
+                textSize = 12f
+                minHeight = dp(38)
+                setPadding(dp(6), 0, dp(6), 0)
+            }
+            testRow.addView(
+                btn,
+                LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                    if (idx > 0) marginStart = dp(4)
+                },
+            )
+        }
+        head.addView(testRow, lp(MATCH, WRAP, 8))
+        card.addView(head, lp(MATCH, WRAP))
+
+        if (!OutageAlerts.areNotificationsEnabled(this)) {
+            val wt = Ui.warnText(night)
+            val warn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = rounded(Ui.warnBg(night), 16)
+            }
+            warn.addView(tv("Сповіщення вимкнені в налаштуваннях телефону.", 13f, wt), lp(MATCH, WRAP))
+            warn.addView(
+                pill("Увімкнути", wt, Ui.warnBg(night)) { openNotificationSettings() },
+                lp(MATCH, WRAP, 8),
+            )
+            card.addView(warn, lp(MATCH, WRAP, 4))
+        }
+
+        card.addView(
+            alertSwitchRow("Перед відключенням", prefs.offEnabled, text) {
+                OutageAlerts.savePrefs(this, prefs.copy(offEnabled = it))
+                render()
+            },
+            lp(MATCH, WRAP, 2),
+        )
+        if (prefs.offEnabled) {
+            val leadRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), 0, dp(4), dp(6))
+            }
+            val options = listOf(0 to "В момент", 10 to "10 хв", 15 to "15 хв", 30 to "30 хв")
+            options.forEachIndexed { idx, (min, label) ->
+                val active = prefs.offLeadMin == min
+                val bg = if (active) Ui.action(night) else Ui.bg(night)
+                val fg = if (active) Ui.onAction(night) else sub
+                val chip = pill(
+                    label = label,
+                    bg = bg,
+                    fg = fg,
+                    selected = active,
+                    a11yLabel = if (min == 0) "У момент відключення" else "За $label до відключення",
+                ) {
+                    if (!active) {
+                        OutageAlerts.savePrefs(this, prefs.copy(offLeadMin = min))
+                        render()
+                    }
+                }.apply {
+                    textSize = 13f
+                    minHeight = dp(48)
+                    setPadding(dp(6), 0, dp(6), 0)
+                }
+                leadRow.addView(
+                    chip,
+                    LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                        if (idx > 0) marginStart = dp(6)
+                    },
+                )
+            }
+            card.addView(leadRow, lp(MATCH, WRAP))
+        }
+        card.addView(
+            alertSwitchRow("Коли світло мають увімкнути", prefs.onEnabled, text) {
+                OutageAlerts.savePrefs(this, prefs.copy(onEnabled = it))
+                render()
+            },
+            lp(MATCH, WRAP),
+        )
+        card.addView(
+            alertSwitchRow("Коли з'явиться графік на завтра", prefs.tomorrowEnabled, text) {
+                OutageAlerts.savePrefs(this, prefs.copy(tomorrowEnabled = it))
+                render()
+            },
+            lp(MATCH, WRAP),
+        )
+        card.addView(
+            alertSwitchRow("При зміні графіка", prefs.changeEnabled, text) {
+                OutageAlerts.savePrefs(this, prefs.copy(changeEnabled = it))
+                render()
+            },
+            lp(MATCH, WRAP),
+        )
+
+        content.addView(card, lp(MATCH, WRAP, 24))
     }
 
     private fun renderToday(

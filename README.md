@@ -1,6 +1,6 @@
 # PoeWidget — Power Outage Schedule Widget for Android
 
-An Android home screen widget built with Jetpack Glance that displays current power outage schedules and countdowns for Poltava, Ukraine (Poltavaoblenergo).
+An Android home screen widget built with Jetpack Glance that displays current power outage schedules and countdowns for Poltava, Ukraine (Poltavaoblenergo), specifically configured for queue **5.1** and **Samsung Galaxy A50 (SM-A505FN/DS, Android 11, One UI 3.x)**.
 
 The app directly fetches public schedule data from `https://www.poe.pl.ua` on the device without requiring a custom backend server.
 
@@ -9,19 +9,15 @@ The app directly fetches public schedule data from `https://www.poe.pl.ua` on th
 ## Features
 
 - **Home Screen Widget**: Displays current power status, next scheduled outage or restoration time, and countdown.
-- **24-Hour Visual Timeline**: Displays half-hour status slots for the day.
+- **24-Hour Visual Timeline**: Displays half-hour status slots for the day with current time indicator.
 - **Minute-by-Minute Countdown**: Updates countdown timers locally without unnecessary network requests.
 - **Midnight Rollover**: Seamlessly rolls over to the next day's schedule when available.
-- **Background Refresh**: Periodically updates data via WorkManager.
-
----
-
-## Screenshots
-
-<!-- Add screenshots here -->
-| Main Screen | Widget Preview |
-| ----------- | -------------- |
-| _Placeholder_ | _Placeholder_ |
+- **Background Refresh**: Periodically updates data via WorkManager and exact alarms.
+- **Custom Notifications & Sounds**: 4 distinct notification channels with custom `.ogg` audio files and specific vibration patterns:
+  1. **Soon Outage**: Alarm sound, 3 long vibrations.
+  2. **Power Restoration**: Pleasant sound, 2 short vibrations.
+  3. **Tomorrow Schedule Published**: Soft sound, 1 short vibration.
+  4. **Schedule Changed**: Noticeable sound, short + long vibration.
 
 ---
 
@@ -44,32 +40,33 @@ The app directly fetches public schedule data from `https://www.poe.pl.ua` on th
 ### Ukrainian IP Address Requirement
 The target website (`www.poe.pl.ua`) requires a Ukrainian IP address. Requests originating from non-Ukrainian IP addresses or VPN servers outside Ukraine may fail to connect or time out.
 
-### Changing Queue Number
-By default, the app is set to queue **5.1**. To change the queue, update the `QUEUE` constant in `app/src/main/java/com/example/poewidget/OutageLogic.kt`:
+### Target Queue Number
+The app is configured for queue **5.1**.
 
-```kotlin
-const val QUEUE = "5.1" // Change to your queue number (e.g., "1.1", "2.2")
-```
-
-### Battery Optimization Note (Xiaomi / Huawei / Samsung)
-Certain custom Android ROMs (such as MIUI/HyperOS, EMUI, or Samsung One UI) aggressively terminate background processes and alarms. To ensure reliable widget updates:
-1. Exclude "Svitlo Poltava" (PoeWidget) from battery saver / battery optimization restrictions.
-2. Allow background autostart / unrestricted background execution if prompted by OS settings.
+### Samsung One UI Battery Optimization Note
+Samsung One UI aggressively terminates background processes and alarms. To ensure reliable widget updates and notification timers:
+1. Exclude PoeWidget from battery saver / battery optimization restrictions.
+2. Add PoeWidget to "Never sleeping apps" in Device Care → Battery → Background usage limits.
 
 ---
 
 ## Building the Project
 
 1. Clone this repository.
-2. Open the project in Android Studio.
+2. Open the project in Android Studio or terminal.
 3. Allow Gradle sync to complete.
-4. Build the debug APK using command line:
+4. Build the debug APK:
    ```bash
    ./gradlew assembleDebug
    ```
-   Or run the `app` configuration directly from Android Studio onto a connected device or emulator.
-
-*Note on Release Build*: The `release` build type in `app/build.gradle.kts` is configured to sign with the debug key for testing and local distribution.
+5. Build the release APK with resource shrinking:
+   ```bash
+   ./gradlew assembleRelease
+   ```
+6. Run unit tests:
+   ```bash
+   ./gradlew test
+   ```
 
 ---
 
@@ -81,4 +78,4 @@ This is an unofficial, open-source application. It is not affiliated with, endor
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License — see the LICENSE file for details.

@@ -43,6 +43,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                             base.copy(nextDate = null, nextSlots = null)
                     }
                     Cache.save(ctx, merged)
+                    OutageAlerts.onScheduleUpdated(ctx, old, merged)
                 } else if (old?.date == today) {
                     if (tomorrowPage != null && tomorrowPage.date == tomorrow) {
                         ok = true
@@ -52,6 +53,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                             nextSlots = tomorrowPage.slots,
                         )
                         Cache.save(ctx, merged)
+                        OutageAlerts.onScheduleUpdated(ctx, old, merged)
                     }
                 }
             } catch (e: Exception) {

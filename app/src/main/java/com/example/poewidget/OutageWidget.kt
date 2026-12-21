@@ -439,6 +439,7 @@ class OutageWidgetReceiver : GlanceAppWidgetReceiver() {
             -> {
                 Ticker.scheduleNextIfHasWidgets(context)
                 Scheduler.ensurePeriodic(context)
+                OutageAlerts.reschedule(context)
                 context.sendBroadcast(Intent(context, TickReceiver::class.java))
             }
             AppWidgetManager.ACTION_APPWIDGET_DISABLED -> Ticker.cancel(context)

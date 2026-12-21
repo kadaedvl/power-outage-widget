@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".PoeApp"
@@ -43,6 +44,11 @@
         <!-- Periodic widget refresh receiver -->
         <receiver
             android:name=".TickReceiver"
+            android:exported="false" />
+
+        <!-- Outage & restoration notification receiver -->
+        <receiver
+            android:name=".AlertReceiver"
             android:exported="false" />
 
     </application>
