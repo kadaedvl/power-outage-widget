@@ -2,7 +2,9 @@ package com.example.poewidget
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.glance.appwidget.GlanceAppWidgetManager
@@ -28,6 +30,17 @@ object Ticker {
     /** Returns next minute boundary timestamp plus 500ms offset. */
     fun nextTickAt(nowMs: Long = System.currentTimeMillis()): Long = (nowMs / 60_000L + 1) * 60_000L + 500L
 
+    fun hasWidgets(ctx: Context): Boolean = try {
+        val mgr = AppWidgetManager.getInstance(ctx.applicationContext)
+        mgr.getAppWidgetIds(ComponentName(ctx.applicationContext, OutageWidgetReceiver::class.java)).isNotEmpty()
+    } catch (_: Exception) {
+        false
+    }
+
+    fun scheduleNextIfHasWidgets(ctx: Context) {
+        if (hasWidgets(ctx)) scheduleNext(ctx) else cancel(ctx)
+    }
+
     fun scheduleNext(ctx: Context) {
         val app = ctx.applicationContext
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -35,10 +48,10 @@ object Ticker {
         val pi = pending(app)
         try {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC, at, pi)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 am.setAndAllowWhileIdle(AlarmManager.RTC, at, pi)
-            } catch (e2: Exception) {
+            } catch (_: Exception) {
                 am.set(AlarmManager.RTC, at, pi)
             }
         }

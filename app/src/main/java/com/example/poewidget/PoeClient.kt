@@ -3,10 +3,14 @@ package com.example.poewidget
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+
+data class FetchResult(
+    val todayPage: ParsedPage?,
+    val tomorrowPage: ParsedPage?,
+)
 
 object PoeClient {
     private const val DYNAMIC_URL = "https://www.poe.pl.ua/customs/dynamicgpv-info.php"
@@ -43,34 +47,43 @@ object PoeClient {
         return http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
     }
 
-    fun fetch(queue: String): ParsedPage? {
+    /** Fetches schedules for both today and tomorrow (queue 5.1). */
+    fun fetchSchedules(queue: String = QUEUE): FetchResult {
         val today = LocalDate.now(KYIV)
-        var best: ParsedPage? = null
-        val attempts: List<() -> String?> = listOf({ getDynamic() }, { postStatic(today) })
-        for (attempt in attempts) {
-            val html: String? = try {
-                attempt()
-            } catch (e: IOException) {
-                null
-            }
-            if (html == null) continue
-            val page = PoeParser.parse(html, queue)
-            if (page.date == null) continue
-            if (page.date == today) return page
-            if (best == null) best = page
-        }
-        return best
-    }
+        val tomorrow = today.plusDays(1)
 
-    /** Fetches schedule for a specific date (e.g. tomorrow). Returns null if not yet published. */
-    fun fetchFor(day: LocalDate, queue: String): ParsedPage? {
-        val html: String? = try {
-            postStatic(day)
-        } catch (e: IOException) {
-            null
+        var todayPage: ParsedPage? = null
+        var tomorrowPage: ParsedPage? = null
+
+        // Try dynamic GET request first
+        val dynamicHtml: String? = try { getDynamic() } catch (_: Exception) { null }
+        if (dynamicHtml != null) {
+            val pages = PoeParser.parseAll(dynamicHtml, queue)
+            todayPage = pages.firstOrNull { it.date == today && it.slots != null }
+            tomorrowPage = pages.firstOrNull { it.date == tomorrow && it.slots != null }
         }
-        if (html == null) return null
-        val page = PoeParser.parse(html, queue)
-        return if (page.date == day) page else null
+
+        // Fallback for today if not found in dynamic
+        if (todayPage == null) {
+            val staticTodayHtml: String? = try { postStatic(today) } catch (_: Exception) { null }
+            if (staticTodayHtml != null) {
+                val pages = PoeParser.parseAll(staticTodayHtml, queue)
+                todayPage = pages.firstOrNull { it.date == today && it.slots != null }
+                if (tomorrowPage == null) {
+                    tomorrowPage = pages.firstOrNull { it.date == tomorrow && it.slots != null }
+                }
+            }
+        }
+
+        // Fetch tomorrow if not yet found
+        if (tomorrowPage == null) {
+            val staticTomorrowHtml: String? = try { postStatic(tomorrow) } catch (_: Exception) { null }
+            if (staticTomorrowHtml != null) {
+                val pages = PoeParser.parseAll(staticTomorrowHtml, queue)
+                tomorrowPage = pages.firstOrNull { it.date == tomorrow && it.slots != null }
+            }
+        }
+
+        return FetchResult(todayPage, tomorrowPage)
     }
 }

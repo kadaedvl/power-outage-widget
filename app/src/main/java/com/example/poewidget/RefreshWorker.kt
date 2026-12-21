@@ -20,29 +20,37 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 val tomorrow = today.plusDays(1)
                 val now = System.currentTimeMillis()
 
-                val page = PoeClient.fetch(QUEUE)
-                val date = page?.date
-                if (page != null && date != null) {
+                val res = PoeClient.fetchSchedules(QUEUE)
+                val todayPage = res.todayPage
+                val tomorrowPage = res.tomorrowPage
+                val old = Cache.load(ctx)?.rolled(today)
+
+                if (todayPage != null && todayPage.date == today) {
                     ok = true
-                    val old = Cache.load(ctx)?.rolled(today)
-                    val keepOld = date != today && old?.date == today
-                    val base: CachedData? = if (keepOld) {
-                        old?.copy(fetchedAt = now)
-                    } else {
-                        CachedData(date, page.slots, page.siteUpdated, now)
+                    val base = CachedData(
+                        date = today,
+                        slots = todayPage.slots,
+                        siteUpdated = todayPage.siteUpdated ?: old?.siteUpdated,
+                        fetchedAt = now,
+                    )
+                    val keepNext = old?.nextDate == tomorrow
+                    val merged = when {
+                        tomorrowPage != null && tomorrowPage.date == tomorrow ->
+                            base.copy(nextDate = tomorrow, nextSlots = tomorrowPage.slots)
+                        keepNext ->
+                            base.copy(nextDate = tomorrow, nextSlots = old.nextSlots)
+                        else ->
+                            base.copy(nextDate = null, nextSlots = null)
                     }
-                    if (base != null) {
-                        val nextPage = try {
-                            PoeClient.fetchFor(tomorrow, QUEUE)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        val keepNext = base.nextDate == tomorrow
-                        val merged = when {
-                            nextPage != null -> base.copy(nextDate = tomorrow, nextSlots = nextPage.slots)
-                            keepNext -> base
-                            else -> base.copy(nextDate = null, nextSlots = null)
-                        }
+                    Cache.save(ctx, merged)
+                } else if (old?.date == today) {
+                    if (tomorrowPage != null && tomorrowPage.date == tomorrow) {
+                        ok = true
+                        val merged = old.copy(
+                            fetchedAt = now,
+                            nextDate = tomorrow,
+                            nextSlots = tomorrowPage.slots,
+                        )
                         Cache.save(ctx, merged)
                     }
                 }
@@ -51,8 +59,8 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             }
         }
         RefreshState.finish(applicationContext, ok)
-        // Reschedule minute tick chain on background refresh
-        Ticker.scheduleNext(applicationContext)
+        // Reschedule minute tick chain only when at least one widget is placed
+        Ticker.scheduleNextIfHasWidgets(applicationContext)
         OutageWidget().updateAll(applicationContext)
         return if (!ok && runAttemptCount < 3) Result.retry() else Result.success()
     }

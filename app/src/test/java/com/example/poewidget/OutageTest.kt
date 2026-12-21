@@ -98,4 +98,86 @@ class OutageTest {
         assertEquals(SlotState.ON, st.state)
         assertEquals("До кінця доби відключень немає", st.detail)
     }
+
+    @Test
+    fun parsesMultipleSchedulesForTodayAndTomorrow() {
+        val q51Tomorrow = List(48) { if (it in 12..20) SlotState.OFF else SlotState.ON }
+        val multiHtml = """
+            <div class="gpvinfodetail"> Графік на <b>14 грудня 2026 року</b>
+              <table><tbody>${row("5.1", q51)}</tbody></table>
+            </div>
+            <div class="gpvinfodetail"> Графік на <b>15 грудня 2026 року</b>
+              <table><tbody>${row("5.1", q51Tomorrow)}</tbody></table>
+            </div>
+        """.trimIndent()
+
+        val pages = PoeParser.parseAll(multiHtml, "5.1")
+        assertEquals(2, pages.size)
+        assertEquals(LocalDate.of(2026, 12, 14), pages[0].date)
+        assertEquals(q51, pages[0].slots)
+
+        assertEquals(LocalDate.of(2026, 12, 15), pages[1].date)
+        assertEquals(q51Tomorrow, pages[1].slots)
+    }
+
+    @Test
+    fun ignoresOtherQueuesAndExtractsOnlyQueue51() {
+        val otherQueueHtml = """
+            <div class="gpvinfodetail"> <b>14 грудня 2026 року</b>
+              <table><tbody>
+                ${row("1.1", List(48) { SlotState.OFF })}
+                ${row("5.1", q51)}
+                ${row("6.2", List(48) { SlotState.OFF })}
+              </tbody></table>
+            </div>
+        """.trimIndent()
+
+        val pages = PoeParser.parseAll(otherQueueHtml, "5.1")
+        assertEquals(1, pages.size)
+        assertEquals(q51, pages[0].slots)
+        assertNull(PoeParser.parse(otherQueueHtml, "5.2").slots)
+    }
+
+    @Test
+    fun presenterBuildsTomorrowModel() {
+        val todayDate = LocalDate.of(2026, 12, 14)
+        val tomorrowDate = todayDate.plusDays(1)
+        val tomorrowSlots = List(48) { if (it in 24..30) SlotState.OFF else SlotState.ON }
+        val cached = CachedData(
+            date = todayDate,
+            slots = q51,
+            siteUpdated = "14 грудня 2026 10:00",
+            fetchedAt = System.currentTimeMillis(),
+            nextDate = tomorrowDate,
+            nextSlots = tomorrowSlots,
+        )
+        val now = java.time.ZonedDateTime.of(2026, 12, 14, 12, 0, 0, 0, KYIV)
+        val model = Presenter.build(cached, now = now)
+
+        assertTrue(model.tomorrowPublished)
+        assertEquals(tomorrowDate, model.tomorrowDate)
+        assertEquals(tomorrowSlots, model.tomorrowSlots)
+        assertNotNull(model.tomorrowIntervals)
+        assertEquals(210, model.tomorrowOffMinutes)
+    }
+
+    @Test
+    fun parsesPerBlockUpdatedTimestamp() {
+        val q51Tomorrow = List(48) { SlotState.ON }
+        val multiHtml = """
+            <div class="gpvinfodetail"> Графік на <b>14 грудня 2026 року</b>
+              <div>Оновлено: 14 грудня 2026 09:00</div>
+              <table><tbody>${row("5.1", q51)}</tbody></table>
+            </div>
+            <div class="gpvinfodetail"> Графік на <b>15 грудня 2026 року</b>
+              <div>Оновлено: 14 грудня 2026 16:45</div>
+              <table><tbody>${row("5.1", q51Tomorrow)}</tbody></table>
+            </div>
+        """.trimIndent()
+
+        val pages = PoeParser.parseAll(multiHtml, "5.1")
+        assertEquals(2, pages.size)
+        assertEquals("14 грудня 2026 09:00", pages[0].siteUpdated)
+        assertEquals("14 грудня 2026 16:45", pages[1].siteUpdated)
+    }
 }

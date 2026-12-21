@@ -50,6 +50,7 @@ import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 
 private typealias GColor = androidx.glance.unit.ColorProvider
@@ -87,9 +88,17 @@ private class Ink(c: ToneColors) {
 private fun isNight(ctx: Context): Boolean =
     (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-/** Calculates font size based on text length and available width. */
-private fun fitSp(text: String, maxWidthDp: Float, maxSp: Float, minSp: Float = 12f): Float =
-    (maxWidthDp / (text.length.coerceAtLeast(1) * 0.58f)).coerceIn(minSp, maxSp)
+/** Calculates font size based on text length, available width, and system font scale. */
+private fun fitSp(
+    text: String,
+    maxWidthDp: Float,
+    maxSp: Float,
+    fontScale: Float = 1f,
+    minSp: Float = 10f,
+): Float {
+    val scale = fontScale.coerceAtLeast(1f)
+    return (maxWidthDp / (text.length.coerceAtLeast(1) * 0.58f * scale)).coerceIn(minSp, maxSp / scale)
+}
 
 @Composable
 private fun WidgetContent(m: WidgetModel) {
@@ -116,10 +125,15 @@ private fun WidgetContent(m: WidgetModel) {
 }
 
 @Composable
-private fun Hero(text: String, ink: Ink, maxSp: Float, widthDp: Float) {
+private fun Hero(text: String, ink: Ink, maxSp: Float, widthDp: Float, minSp: Float = 10f) {
+    val fontScale = LocalContext.current.resources.configuration.fontScale
     Text(
         text,
-        style = TextStyle(color = ink.fg, fontSize = fitSp(text, widthDp, maxSp).sp, fontWeight = FontWeight.Bold),
+        style = TextStyle(
+            color = ink.fg,
+            fontSize = fitSp(text, widthDp, maxSp, fontScale, minSp).sp,
+            fontWeight = FontWeight.Bold,
+        ),
         maxLines = 1,
     )
 }
@@ -171,19 +185,25 @@ private fun RefreshIcon(m: WidgetModel, ink: Ink, sizeDp: Int) {
     val tint = if (m.attention) dark else ink.fg
     Box(
         modifier = GlanceModifier
-            .size(sizeDp.dp)
-            .background(bg)
-            .cornerRadius((sizeDp / 2).dp)
+            .size(48.dp)
             .clickable(actionRunCallback<RefreshAction>())
             .semantics { contentDescription = if (m.failed) "Не вдалося оновити. Повторити" else "Оновити дані" },
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            provider = ImageProvider(R.drawable.pw_ic_refresh),
-            contentDescription = null,
-            modifier = GlanceModifier.size((sizeDp * 0.58f).dp),
-            colorFilter = ColorFilter.tint(tint),
-        )
+        Box(
+            modifier = GlanceModifier
+                .size(sizeDp.dp)
+                .background(bg)
+                .cornerRadius((sizeDp / 2).dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                provider = ImageProvider(R.drawable.pw_ic_refresh),
+                contentDescription = null,
+                modifier = GlanceModifier.size((sizeDp * 0.58f).dp),
+                colorFilter = ColorFilter.tint(tint),
+            )
+        }
     }
 }
 
@@ -196,31 +216,32 @@ private fun MiniLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
     ) {
         IconDot(m, ink, 24)
         Spacer(GlanceModifier.width(6.dp))
-        Hero(m.heroShort, ink, maxSp = 20f, widthDp = 58f)
+        Hero(m.heroShort, ink, maxSp = 20f, widthDp = 58f, minSp = 9f)
     }
 }
 
 // ── 2×2 ──
 @Composable
 private fun SmallLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
-    Column(modifier = base.padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconDot(m, ink, 28)
+    Box(modifier = base, contentAlignment = Alignment.TopEnd) {
+        Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconDot(m, ink, 28)
+            }
             Spacer(GlanceModifier.defaultWeight())
-            RefreshIcon(m, ink, 26)
+            Text(
+                m.headlineShort,
+                style = TextStyle(color = ink.fg, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
+            Hero(m.heroShort, ink, maxSp = 28f, widthDp = 86f, minSp = 10f)
+            Text(
+                m.shortCaption,
+                style = TextStyle(color = ink.sub, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+            )
         }
-        Spacer(GlanceModifier.defaultWeight())
-        Text(
-            m.headlineShort,
-            style = TextStyle(color = ink.fg, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1,
-        )
-        Hero(m.heroShort, ink, maxSp = 32f, widthDp = 86f)
-        Text(
-            m.shortCaption,
-            style = TextStyle(color = ink.sub, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-        )
+        RefreshIcon(m, ink, sizeDp = 26)
     }
 }
 
@@ -228,7 +249,7 @@ private fun SmallLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
 @Composable
 private fun RowLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
     Row(
-        modifier = base.padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = base.padding(start = 12.dp, end = 2.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconDot(m, ink, 30)
@@ -246,8 +267,7 @@ private fun RowLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
             )
         }
         Hero(m.heroShort, ink, maxSp = 24f, widthDp = 90f)
-        Spacer(GlanceModifier.width(8.dp))
-        RefreshIcon(m, ink, 24)
+        RefreshIcon(m, ink, sizeDp = 24)
     }
 }
 
@@ -255,27 +275,35 @@ private fun RowLayout(m: WidgetModel, ink: Ink, base: GlanceModifier) {
 @Composable
 private fun CardLayout(m: WidgetModel, c: ToneColors, ink: Ink, base: GlanceModifier, mode: Int, rows: Int) {
     val padV = if (mode == 0) 12.dp else 10.dp
-    Column(modifier = base.padding(horizontal = 14.dp, vertical = padV)) {
-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            StatusChip(m, ink)
-            Spacer(GlanceModifier.defaultWeight())
-            if (m.attention || m.refreshing || mode == 2) {
-                Text(
-                    m.status,
-                    style = TextStyle(color = ink.sub, fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                )
-                Spacer(GlanceModifier.width(8.dp))
+    Box(modifier = base, contentAlignment = Alignment.TopEnd) {
+        Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = 14.dp, vertical = padV)) {
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                StatusChip(m, ink)
+                Spacer(GlanceModifier.width(6.dp))
+                if (m.attention || m.refreshing || mode == 2) {
+                    Text(
+                        m.status,
+                        style = TextStyle(
+                            color = ink.sub,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.End,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                } else {
+                    Spacer(GlanceModifier.defaultWeight())
+                }
+                Spacer(GlanceModifier.width(34.dp))
             }
-            RefreshIcon(m, ink, 28)
-        }
-        Spacer(GlanceModifier.defaultWeight())
-        Text(
-            m.captionLine,
-            style = TextStyle(color = ink.sub, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-        )
-        Hero(m.heroText, ink, maxSp = if (mode == 0) 38f else 30f, widthDp = 220f)
+            Spacer(GlanceModifier.defaultWeight())
+            Text(
+                m.captionLine,
+                style = TextStyle(color = ink.sub, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+            )
+            Hero(m.heroText, ink, maxSp = if (mode == 0) 38f else 30f, widthDp = 220f)
 
         if (mode >= 1) {
             Spacer(GlanceModifier.height(4.dp))
@@ -330,6 +358,8 @@ private fun CardLayout(m: WidgetModel, c: ToneColors, ink: Ink, base: GlanceModi
                 maxLines = 1,
             )
         }
+        }
+        RefreshIcon(m, ink, sizeDp = 28)
     }
 }
 
@@ -403,9 +433,11 @@ class OutageWidgetReceiver : GlanceAppWidgetReceiver() {
             }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> {
-                Ticker.scheduleNext(context)
+            Intent.ACTION_TIMEZONE_CHANGED,
+            -> {
+                Ticker.scheduleNextIfHasWidgets(context)
                 Scheduler.ensurePeriodic(context)
                 context.sendBroadcast(Intent(context, TickReceiver::class.java))
             }

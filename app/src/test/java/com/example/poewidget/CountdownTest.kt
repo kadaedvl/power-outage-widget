@@ -76,4 +76,23 @@ class CountdownTest {
         val n = Presenter.build(CachedData(LocalDate.of(2026, 12, 14), q51, null, ms), now = now.withHour(13).withMinute(0), nowMs = ms)
         assertEquals("2г 30хв", n.heroShort)
     }
+
+    @Test
+    fun missingTodaySlotsReturnsNoDataInsteadOfAllOn() {
+        val d = LocalDate.of(2026, 12, 14)
+        val now = ZonedDateTime.of(2026, 12, 14, 12, 0, 0, 0, KYIV)
+        val c = CachedData(d, slots = null, siteUpdated = null, fetchedAt = now.toInstant().toEpochMilli())
+        val m = Presenter.build(c, now = now)
+        assertEquals(Tone.NONE, m.tone)
+        assertEquals("Немає даних", m.headline)
+    }
+
+    @Test
+    fun spokenMatchesHeroMinuteWithNonZeroSeconds() {
+        val now = ZonedDateTime.of(2026, 12, 14, 11, 16, 40, 0, KYIV)
+        val ms = now.toInstant().toEpochMilli()
+        val m = Presenter.build(CachedData(LocalDate.of(2026, 12, 14), q51, null, ms), now = now, nowMs = ms)
+        assertEquals("44 хв", m.heroText)
+        assertEquals(true, m.spoken.contains("44 хвилини"))
+    }
 }

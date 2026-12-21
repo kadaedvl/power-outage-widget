@@ -28,9 +28,11 @@ object BriefLogic {
 
     /** slots: 48 slots for today, or 96 (today + tomorrow) to support midnight rollover. */
     fun of(slots: List<SlotState>, nowMinutes: Int): Brief {
+        if (slots.isEmpty()) return Brief(SlotState.ON, "—", "немає даних", null)
         val idx = (nowMinutes / 30).coerceIn(0, slots.size - 1)
         val intervals = OutageLogic.group(slots)
         val curI = intervals.indexOfFirst { idx >= it.start && idx < it.end }
+        if (curI < 0) return Brief(SlotState.ON, "—", "немає даних", null)
         val cur = intervals[curI]
         val rest = intervals.drop(curI + 1)
         fun minsTo(slot: Int) = slot * 30 - nowMinutes
@@ -68,6 +70,7 @@ object BriefLogic {
                 sw.end * 30,
             )
             on != null -> Brief(cur.state, OutageLogic.clock(on.start), "увімкнення", eta(minsTo(on.start)), on.start * 30)
+            slots.size > 48 -> Brief(cur.state, "Завтра", "світла не буде", null)
             else -> Brief(cur.state, "до 24:00", "світла не буде", null)
         }
     }

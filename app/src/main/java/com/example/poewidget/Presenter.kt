@@ -2,6 +2,7 @@ package com.example.poewidget
 
 import androidx.compose.ui.graphics.Color
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -32,7 +33,7 @@ object Palette {
             bgDay = Color(0xFFE7F5EA), bgNight = Color(0xFF0F2418),
             fgDay = Color(0xFF0D3B1F), fgNight = Color(0xFFD6F5DF),
             subDay = Color(0xFF3B6B4A), subNight = Color(0xFF9CC9AB),
-            accentDay = Color(0xFF1B8F3F), accentNight = Color(0xFF5BD683),
+            accentDay = Color(0xFF146C2E), accentNight = Color(0xFF5BD683),
             chipDay = Color(0xFFCFEAD6), chipNight = Color(0xFF1B4029),
         )
         Tone.BAD -> ToneColors(
@@ -46,7 +47,7 @@ object Palette {
             bgDay = Color(0xFFFFF4DD), bgNight = Color(0xFF2A2008),
             fgDay = Color(0xFF4A3200), fgNight = Color(0xFFFFE7A8),
             subDay = Color(0xFF7A5A12), subNight = Color(0xFFD9BE7A),
-            accentDay = Color(0xFFC27A00), accentNight = Color(0xFFFFB830),
+            accentDay = Color(0xFF8A5300), accentNight = Color(0xFFFFB830),
             chipDay = Color(0xFFFCE5AF), chipNight = Color(0xFF453508),
         )
         Tone.NONE -> ToneColors(
@@ -75,7 +76,7 @@ object Ui {
     fun onAction(n: Boolean): Int = if (n) 0xFF0B1B33.toInt() else 0xFFFFFFFF.toInt()
     fun warnBg(n: Boolean): Int = if (n) 0xFF2A2008.toInt() else 0xFFFFF4DD.toInt()
     fun warnText(n: Boolean): Int = if (n) 0xFFFFE7A8.toInt() else 0xFF4A3200.toInt()
-    fun ok(n: Boolean): Int = if (n) 0xFF5BD683.toInt() else 0xFF1B8F3F.toInt()
+    fun ok(n: Boolean): Int = if (n) 0xFF5BD683.toInt() else 0xFF146C2E.toInt()
 }
 
 data class Upcoming(val range: String, val duration: String, val tomorrow: Boolean)
@@ -105,8 +106,14 @@ data class WidgetModel(
     val refreshing: Boolean,
     val failed: Boolean,
     val spoken: String,
+
+    val tomorrowDate: LocalDate? = null,
+    val tomorrowSlots: List<SlotState>? = null,
+    val tomorrowIntervals: List<Interval>? = null,
 ) {
     val attention: Boolean get() = failed || stale
+    val tomorrowPublished: Boolean get() = tomorrowSlots != null
+    val tomorrowOffMinutes: Int get() = tomorrowIntervals?.filter { it.state == SlotState.OFF }?.sumOf { (it.end - it.start) * 30 } ?: 0
 
     val captionLine: String
         get() {
@@ -152,6 +159,7 @@ object Presenter {
         nowMs: Long = now.toInstant().toEpochMilli(),
     ): WidgetModel {
         val today = now.toLocalDate()
+        val tomorrowDate = today.plusDays(1)
         val minutes = now.hour * 60 + now.minute
         val nowSlot = (minutes / 30).coerceIn(0, 47)
         val c = c0?.rolled(today)
@@ -166,6 +174,9 @@ object Presenter {
             else -> ""
         }
 
+        val actualTomorrowSlots = if (c?.nextDate == tomorrowDate) c.nextSlots else null
+        val tomorrowIntervals = actualTomorrowSlots?.let { OutageLogic.group(it) }
+
         fun empty(caption: String, short: String): WidgetModel = WidgetModel(
             tone = Tone.NONE, headline = "Немає даних", headlineShort = "Немає даних",
             caption = caption, shortCaption = short, clock = "", dayNote = "", heroText = "—", heroShort = "—", upcoming = emptyList(),
@@ -173,29 +184,22 @@ object Presenter {
             nowSlot = nowSlot, nowMinutes = minutes, status = status, updatedClock = fetched,
             stale = stale, refreshing = refresh.refreshing, failed = failed,
             spoken = "Немає даних. $caption",
+            tomorrowDate = if (actualTomorrowSlots != null) tomorrowDate else null,
+            tomorrowSlots = actualTomorrowSlots,
+            tomorrowIntervals = tomorrowIntervals,
         )
 
         if (c == null) return empty("Натисніть «Оновити»", "оновіть")
         if (c.date != today) return empty("Немає графіка на сьогодні", "немає графіка")
 
         val todaySlots = c.slots
-        val tomorrowSlots = if (c.nextDate == today.plusDays(1)) c.nextSlots ?: List(48) { SlotState.ON } else null
+        val tomorrowSlots = if (c.nextDate == tomorrowDate) c.nextSlots else null
 
-        if (todaySlots == null && tomorrowSlots == null) {
-            val allOn = List(48) { SlotState.ON }
-            return WidgetModel(
-                tone = Tone.GOOD, headline = "Світло є", headlineShort = "Світло є",
-                caption = "Без відключень", shortCaption = "без відключень", clock = "", dayNote = "",
-                heroText = "Весь день", heroShort = "Весь день", upcoming = emptyList(), targetMillis = null,
-                timeline = allOn, intervals = OutageLogic.group(allOn),
-                nowSlot = nowSlot, nowMinutes = minutes, status = status, updatedClock = fetched,
-                stale = stale, refreshing = refresh.refreshing, failed = failed,
-                spoken = "Світло є. На сьогодні відключень за графіком немає.",
-            )
+        if (todaySlots == null) {
+            return empty("Немає графіка на сьогодні", "немає графіка")
         }
 
-        val today48 = todaySlots ?: List(48) { SlotState.ON }
-        val all = if (tomorrowSlots != null) today48 + tomorrowSlots else today48
+        val all = if (tomorrowSlots != null) todaySlots + tomorrowSlots else todaySlots
         val b = BriefLogic.of(all, minutes)
 
         val tone = when (b.state) {
@@ -247,12 +251,11 @@ object Presenter {
                 )
             }
 
-        val remainingMin = targetMs?.let { ((it - nowMs) / 60_000L).toInt() }
         val spoken = buildString {
             append(headline).append(". ")
-            if (remainingMin != null) {
+            if (mins != null) {
                 append(caption.replaceFirstChar { it.uppercase() }).append(' ')
-                append(OutageLogic.spoken(remainingMin))
+                if (mins > 0) append(OutageLogic.spoken(mins)) else append("зараз")
                 if (clock.isNotEmpty()) append(", ").append(clock)
                 if (tomorrow) append(" завтра")
                 append('.')
@@ -268,10 +271,13 @@ object Presenter {
             caption = caption, shortCaption = shortCaption, clock = clock,
             dayNote = if (tomorrow) "завтра" else "",
             heroText = heroText, heroShort = heroShort, upcoming = upcoming, targetMillis = targetMs,
-            timeline = today48, intervals = OutageLogic.group(today48),
+            timeline = todaySlots, intervals = OutageLogic.group(todaySlots),
             nowSlot = nowSlot, nowMinutes = minutes, status = status, updatedClock = fetched,
             stale = stale, refreshing = refresh.refreshing, failed = failed,
             spoken = spoken,
+            tomorrowDate = if (tomorrowSlots != null) tomorrowDate else null,
+            tomorrowSlots = tomorrowSlots,
+            tomorrowIntervals = tomorrowIntervals,
         )
     }
 }

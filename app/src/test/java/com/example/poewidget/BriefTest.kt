@@ -65,4 +65,20 @@ class BriefTest {
         assertEquals("через 1 год", BriefLogic.eta(60))
         assertEquals("через 1 год 5 хв", BriefLogic.eta(65))
     }
+
+    @Test
+    fun allOffAcrossTwoDaysReportsTomorrow() {
+        val allOff = List(96) { SlotState.OFF }
+        val b = BriefLogic.of(allOff, 23 * 60)
+        assertEquals(SlotState.OFF, b.state)
+        assertEquals("Завтра", b.big)
+        assertEquals("світла не буде", b.label)
+        assertNull(b.eta)
+    }
+
+    @Test
+    fun emptySlotsDoesNotCrash() {
+        val b = BriefLogic.of(emptyList(), 12 * 60)
+        assertEquals("—", b.big)
+    }
 }
